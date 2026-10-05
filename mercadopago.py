@@ -76,11 +76,15 @@ def _normalizar(pago):
 
 
 def buscar_transferencias(access_token, dias=60):
-    """Trae del último `dias` los pagos aprobados de tipo money_transfer (recibidos)."""
+    """Trae del último `dias` los pagos aprobados de tipo money_transfer (recibidos).
+
+    Filtra `operation_type` del lado de Mercado Pago (no solo en el cliente):
+    reduce mucho el total a paginar y evita traer pagos que de entrada no sirven.
+    """
     desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%S.000-00:00")
     hasta = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000-00:00")
 
-    resultados, offset, limite = [], 0, 50
+    resultados, offset, limite = [], 0, 100
     while True:
         data = _get(
             "/v1/payments/search",
@@ -91,6 +95,7 @@ def buscar_transferencias(access_token, dias=60):
                 "range": "date_created",
                 "begin_date": desde,
                 "end_date": hasta,
+                "operation_type": "money_transfer",
                 "limit": limite,
                 "offset": offset,
             },

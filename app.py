@@ -671,30 +671,73 @@ def recibidos():
     )
 
 
+MP_AUTO_SYNC_COOLDOWN = timedelta(minutes=10)
+
+
+def _sincronizar_mp(uid, token):
+    """Sincroniza y actualiza mp_last_sync siempre (incluso si falla), para no
+    reintentar en cada request mientras el error persista (ej. token vencido)."""
+    try:
+        encontradas = mercadopago.buscar_transferencias(token)
+        return db.upsert_transferencias_mp(uid, encontradas)
+    finally:
+        db.upsert_tenant_config(uid, mp_last_sync=datetime.now(afip.AR_TZ).isoformat())
+
+
+def _hace_tiempo(iso):
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    mins = int((datetime.now(afip.AR_TZ) - dt).total_seconds() // 60)
+    if mins < 1:
+        return "hace instantes"
+    if mins < 60:
+        return f"hace {mins} min"
+    horas = mins // 60
+    if horas < 24:
+        return f"hace {horas} h"
+    return f"hace {horas // 24} d"
+
+
 @app.route("/mercadopago", methods=["GET", "POST"])
 @auth.login_required
 def mercadopago_view():
     uid = g.user["id"]
     cfg = db.get_tenant_config(uid) or {}
+    token = (cfg.get("mp_access_token") or "").strip()
     msg = error = None
 
     if request.method == "POST" and "sincronizar" in request.form:
-        token = (cfg.get("mp_access_token") or "").strip()
         if not token:
             error = "Primero guardá tu Access Token de Mercado Pago en Mi cuenta."
         else:
             try:
-                encontradas = mercadopago.buscar_transferencias(token)
-                nuevas = db.upsert_transferencias_mp(uid, encontradas)
+                nuevas = _sincronizar_mp(uid, token)
                 msg = (f"Encontré {nuevas} transferencia(s) nueva(s)." if nuevas
                        else "No hay transferencias nuevas en los últimos 60 días.")
             except mercadopago.MPError as e:
                 error = str(e)
+    elif request.method == "GET" and token:
+        last = cfg.get("mp_last_sync")
+        try:
+            vencido = not last or (datetime.now(afip.AR_TZ) - datetime.fromisoformat(last)) > MP_AUTO_SYNC_COOLDOWN
+        except ValueError:
+            vencido = True
+        if vencido:
+            try:
+                _sincronizar_mp(uid, token)
+            except mercadopago.MPError:
+                pass  # auto-sync silencioso: si falla, el botón manual muestra el motivo
 
+    cfg = db.get_tenant_config(uid) or {}  # releer: el sync puede haber actualizado mp_last_sync
     return render_template(
         "mercadopago.html",
         transferencias=db.listar_transferencias_mp(uid),
-        token_configurado=bool((cfg.get("mp_access_token") or "").strip()),
+        token_configurado=bool(token),
+        ultima_sync=_hace_tiempo(cfg.get("mp_last_sync")),
         msg=msg, error=error,
     )
 

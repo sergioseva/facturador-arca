@@ -184,6 +184,8 @@ CREATE TABLE IF NOT EXISTS tenant_config (
     condicion_venta TEXT,
     item_descripcion TEXT,
     leyenda         TEXT,
+    mp_access_token TEXT,
+    mp_last_sync    TEXT,
     created_at      TEXT NOT NULL
 )
 """
@@ -193,7 +195,7 @@ _TENANT_COLS = {
     "razon_social", "categoria", "delegacion_ok", "onboarding_step",
     "cliente_marco_arca", "arca_marcado_en", "admin_habilito",
     "domicilio_comercial", "ingresos_brutos", "inicio_actividades",
-    "condicion_venta", "item_descripcion", "leyenda", "mp_access_token",
+    "condicion_venta", "item_descripcion", "leyenda", "mp_access_token", "mp_last_sync",
 }
 
 
@@ -321,7 +323,8 @@ def init_db():
                          ("condicion_venta", "TEXT"),
                          ("item_descripcion", "TEXT"),
                          ("leyenda", "TEXT"),
-                         ("mp_access_token", "TEXT")):
+                         ("mp_access_token", "TEXT"),
+                         ("mp_last_sync", "TEXT")):
             if col not in tcols:
                 conn.execute(f"ALTER TABLE tenant_config ADD COLUMN {col} {ddl}")
 

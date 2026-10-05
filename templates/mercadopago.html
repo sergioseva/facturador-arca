@@ -26,8 +26,11 @@
     {% else %}
       <form method="post" class="row">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" id="btn-sync" name="sincronizar" value="1" class="btn-sm">🔄 Buscar transferencias nuevas</button>
-        <span class="muted" style="font-size:.85rem">Trae lo recibido en los últimos 60 días.</span>
+        <button type="submit" id="btn-sync" name="sincronizar" value="1" class="btn-sm">🔄 Actualizar ahora</button>
+        <span class="muted" style="font-size:.85rem">
+          Se actualiza sola al entrar a esta página (como mucho cada 10 min).
+          {% if ultima_sync %}Última actualización: {{ ultima_sync }}.{% endif %}
+        </span>
       </form>
     {% endif %}
     {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
@@ -64,7 +67,7 @@
     </tbody>
   </table>
   {% elif token_configurado %}
-  <p class="muted" style="margin-top:1.5rem">No hay transferencias cargadas todavía. Tocá "Buscar transferencias nuevas".</p>
+  <p class="muted" style="margin-top:1.5rem">No encontré transferencias en los últimos 60 días.</p>
   {% endif %}
 
   <script>
