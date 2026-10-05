@@ -34,6 +34,7 @@ import afip
 import auth
 import categorias
 import db
+import mercadopago
 import pdf
 import json
 
@@ -322,6 +323,9 @@ def facturar():
                     g.user["id"], resultado["doc_tipo"], resultado["doc_nro"],
                     nombre, int(cond_iva) if cond_iva else None,
                 )
+            mp_id = request.form.get("mp_id", "").strip()
+            if mp_id:
+                db.marcar_transferencia_mp_facturada(g.user["id"], mp_id, resultado["id"])
         except (afip.AfipError, ValueError) as e:
             error = str(e)
         except Exception as e:  # noqa: BLE001
@@ -340,6 +344,19 @@ def facturar():
             except Exception:  # noqa: BLE001
                 pass
 
+    mp_prefill = None
+    mp_id = request.args.get("mp_id", "").strip()
+    if request.method == "GET" and mp_id:
+        t = db.obtener_transferencia_mp(g.user["id"], mp_id)
+        if t and t["estado"] == "pendiente":
+            mp_prefill = {
+                "mp_id": t["mp_payment_id"],
+                "monto": t["monto"],
+                "nombre": t["payer_nombre"] or "",
+                "doc_tipo": t["payer_doc_tipo"] or "",
+                "doc_nro": t["payer_doc_nro"] or "",
+            }
+
     hoy = datetime.now(afip.AR_TZ).strftime("%Y-%m-%d")
     return render_template(
         "facturar.html",
@@ -351,6 +368,7 @@ def facturar():
         cond_venta_default=cfg.get("condicion_venta") or "Contado",
         items=db.listar_items(g.user["id"]),
         item_default=cfg.get("item_descripcion") or "",
+        mp_prefill=mp_prefill,
     )
 
 
@@ -653,6 +671,34 @@ def recibidos():
     )
 
 
+@app.route("/mercadopago", methods=["GET", "POST"])
+@auth.login_required
+def mercadopago_view():
+    uid = g.user["id"]
+    cfg = db.get_tenant_config(uid) or {}
+    msg = error = None
+
+    if request.method == "POST" and "sincronizar" in request.form:
+        token = (cfg.get("mp_access_token") or "").strip()
+        if not token:
+            error = "Primero guardá tu Access Token de Mercado Pago en Mi cuenta."
+        else:
+            try:
+                encontradas = mercadopago.buscar_transferencias(token)
+                nuevas = db.upsert_transferencias_mp(uid, encontradas)
+                msg = (f"Encontré {nuevas} transferencia(s) nueva(s)." if nuevas
+                       else "No hay transferencias nuevas en los últimos 60 días.")
+            except mercadopago.MPError as e:
+                error = str(e)
+
+    return render_template(
+        "mercadopago.html",
+        transferencias=db.listar_transferencias_mp(uid),
+        token_configurado=bool((cfg.get("mp_access_token") or "").strip()),
+        msg=msg, error=error,
+    )
+
+
 # --- onboarding -------------------------------------------------------------
 
 
@@ -761,6 +807,13 @@ def cuenta():
         elif request.form.get("accion") == "item_del":
             db.borrar_item(uid, request.form.get("item", ""))
             msg = "Ítem eliminado."
+        elif request.form.get("accion") == "mp_token":
+            token = request.form.get("mp_access_token", "").strip()
+            db.upsert_tenant_config(uid, mp_access_token=token)
+            msg = "Access Token de Mercado Pago guardado." if token else "Access Token de Mercado Pago borrado."
+        elif request.form.get("accion") == "mp_token_borrar":
+            db.upsert_tenant_config(uid, mp_access_token="")
+            msg = "Access Token de Mercado Pago borrado."
         else:
             actual = request.form.get("password_actual", "")
             nueva = request.form.get("password_nueva", "")

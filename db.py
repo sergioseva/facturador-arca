@@ -111,6 +111,25 @@ CREATE TABLE IF NOT EXISTS comprobantes_recibidos (
 )
 """
 
+# Transferencias recibidas por Mercado Pago (cache de lo que trae la API), por tenant.
+_SCHEMA_MP = """
+CREATE TABLE IF NOT EXISTS mp_transferencias (
+    user_id        INTEGER NOT NULL,
+    mp_payment_id  TEXT NOT NULL,
+    fecha          TEXT NOT NULL,       -- ISO (date_approved de MP)
+    monto          REAL NOT NULL,
+    payer_nombre   TEXT,
+    payer_doc_tipo INTEGER,
+    payer_doc_nro  TEXT,
+    payer_email    TEXT,
+    descripcion    TEXT,
+    estado         TEXT NOT NULL DEFAULT 'pendiente',  -- 'pendiente' | 'facturada'
+    factura_id     INTEGER,
+    importado_en   TEXT NOT NULL,
+    PRIMARY KEY (user_id, mp_payment_id)
+)
+"""
+
 # Nombres de tipos de comprobante (códigos AFIP) y cuáles son notas de crédito.
 CBTE_TIPO_NOMBRES = {
     1: "Factura A", 2: "Nota de Débito A", 3: "Nota de Crédito A",
@@ -174,7 +193,7 @@ _TENANT_COLS = {
     "razon_social", "categoria", "delegacion_ok", "onboarding_step",
     "cliente_marco_arca", "arca_marcado_en", "admin_habilito",
     "domicilio_comercial", "ingresos_brutos", "inicio_actividades",
-    "condicion_venta", "item_descripcion", "leyenda",
+    "condicion_venta", "item_descripcion", "leyenda", "mp_access_token",
 }
 
 
@@ -290,6 +309,7 @@ def init_db():
         conn.execute(_SCHEMA_RECEPTORES)
         conn.execute(_SCHEMA_ITEMS)
         conn.execute(_SCHEMA_RECIBIDOS)
+        conn.execute(_SCHEMA_MP)
         # columnas nuevas de tenant_config (para DBs existentes)
         tcols = _cols(conn, "tenant_config")
         for col, ddl in (("cliente_marco_arca", "INTEGER NOT NULL DEFAULT 0"),
@@ -300,7 +320,8 @@ def init_db():
                          ("inicio_actividades", "TEXT"),
                          ("condicion_venta", "TEXT"),
                          ("item_descripcion", "TEXT"),
-                         ("leyenda", "TEXT")):
+                         ("leyenda", "TEXT"),
+                         ("mp_access_token", "TEXT")):
             if col not in tcols:
                 conn.execute(f"ALTER TABLE tenant_config ADD COLUMN {col} {ddl}")
 
@@ -1121,3 +1142,55 @@ def resumen_recibidos(user_id, fecha_movil):
         "meses": meses_ordenados,
         "movil": {"total": sum(r["importe"] for r in movil), "cantidad": len(movil)},
     }
+
+
+# --- Transferencias de Mercado Pago -----------------------------------------
+
+
+def upsert_transferencias_mp(user_id, transferencias):
+    """Guarda transferencias nuevas sin tocar el estado de las ya existentes."""
+    init_db()
+    nuevas = 0
+    now = _now()
+    with _conn() as conn:
+        for t in transferencias:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO mp_transferencias "
+                "(user_id, mp_payment_id, fecha, monto, payer_nombre, payer_doc_tipo, "
+                " payer_doc_nro, payer_email, descripcion, estado, importado_en) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)",
+                (user_id, t["mp_payment_id"], t["fecha"], t["monto"], t["payer_nombre"],
+                 t["payer_doc_tipo"], t["payer_doc_nro"], t["payer_email"], t["descripcion"], now),
+            )
+            nuevas += cur.rowcount
+    return nuevas
+
+
+def listar_transferencias_mp(user_id):
+    init_db()
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM mp_transferencias WHERE user_id=? ORDER BY fecha DESC",
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def obtener_transferencia_mp(user_id, mp_payment_id):
+    init_db()
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM mp_transferencias WHERE user_id=? AND mp_payment_id=?",
+            (user_id, mp_payment_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def marcar_transferencia_mp_facturada(user_id, mp_payment_id, factura_id):
+    init_db()
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE mp_transferencias SET estado='facturada', factura_id=? "
+            "WHERE user_id=? AND mp_payment_id=?",
+            (factura_id, user_id, mp_payment_id),
+        )

@@ -103,8 +103,15 @@
     {% else %}<span class="badge homo">HOMOLOGACIÓN (pruebas)</span>{% endif %}
   </p>
 
+  {% if mp_prefill %}
+  <div class="ok card" style="margin-bottom:1.2rem">
+    💸 Facturando una transferencia de Mercado Pago de <b>$ {{ mp_prefill.monto|ars }}</b>{% if mp_prefill.nombre %} recibida de <b>{{ mp_prefill.nombre }}</b>{% endif %}. Revisá los datos antes de confirmar.
+  </div>
+  {% endif %}
+
   <form method="post" id="form-factura" data-entorno="{{ entorno }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if mp_prefill %}<input type="hidden" name="mp_id" value="{{ mp_prefill.mp_id }}">{% endif %}
 
     <section class="card bloque">
       <div class="bloque-tit"><span class="n">1</span> Datos</div>
@@ -237,6 +244,7 @@
 
   <script>
     const ITEM_DEFAULT = {{ item_default|tojson }};
+    const MP_PREFILL = {{ mp_prefill|tojson }};
     const form = document.getElementById('form-factura');
     const modal = document.getElementById('confirm-modal');
     const itemsBody = document.getElementById('items-body');
@@ -288,7 +296,8 @@
       recompute();
     }
     document.getElementById('add-item').addEventListener('click',()=>addRow('', true));
-    addRow(ITEM_DEFAULT, true);
+    if(MP_PREFILL) addRow(ITEM_DEFAULT, false, 1, MP_PREFILL.monto);
+    else addRow(ITEM_DEFAULT, true);
 
     // Importar ítems de un Excel/CSV
     const excelFile=document.getElementById('excel-file');
@@ -360,6 +369,12 @@
     }
     function toggleDoc(){ docExtra.style.display=(docTipo.value!=='99')?'block':'none'; updateDest(); }
     docTipo.addEventListener('change',toggleDoc); toggleDoc();
+    if(MP_PREFILL){
+      if(MP_PREFILL.doc_tipo) docTipo.value=String(MP_PREFILL.doc_tipo);
+      if(MP_PREFILL.doc_nro) document.getElementById('doc_nro').value=MP_PREFILL.doc_nro;
+      if(MP_PREFILL.nombre) document.getElementById('receptor_nombre').value=MP_PREFILL.nombre;
+      toggleDoc();
+    }
     const reciente=document.getElementById('reciente');
     if(reciente) reciente.addEventListener('change',()=>{
       if(!reciente.value){ docTipo.value='99'; toggleDoc(); padron.textContent=''; return; }

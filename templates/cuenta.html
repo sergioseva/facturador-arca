@@ -70,6 +70,29 @@
     <button type="submit" style="margin:0">Agregar</button>
   </form>
 
+  <h3 style="margin-top:2rem">Mercado Pago</h3>
+  <p class="muted">
+    Pegá tu <b>Access Token de producción</b> para traer las transferencias que recibís y facturarlas desde
+    <a href="{{ url_for('mercadopago_view') }}">la pestaña Mercado Pago</a>. Lo generás en
+    <a href="https://www.mercadopago.com.ar/developers/panel/app" target="_blank" rel="noopener">tu panel de Developers</a> →
+    tu aplicación → Credenciales de producción. Solo se usa para <b>leer</b> pagos, nunca para cobrar ni mover dinero.
+  </p>
+  <form method="post" style="max-width:480px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="accion" value="mp_token">
+    <label for="mp_access_token">Access Token</label>
+    <input type="password" id="mp_access_token" name="mp_access_token" autocomplete="off"
+           placeholder="{{ 'Configurado — pegá uno nuevo para reemplazarlo' if cfg.mp_access_token else 'APP_USR-...' }}">
+    <button type="submit" style="margin-top:1rem">Guardar token</button>
+  </form>
+  {% if cfg.mp_access_token %}
+  <form method="post" style="margin-top:.5rem" onsubmit="return confirm('¿Borrar el Access Token de Mercado Pago?')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="accion" value="mp_token_borrar">
+    <button type="submit" style="background:none;border:none;color:var(--err-fg);cursor:pointer;text-decoration:underline;font-size:.85rem;padding:0">quitar token guardado</button>
+  </form>
+  {% endif %}
+
   <h3 style="margin-top:2rem">Cambiar clave</h3>
   <form method="post" style="max-width:360px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
