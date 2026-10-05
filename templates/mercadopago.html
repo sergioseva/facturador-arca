@@ -50,16 +50,27 @@
         <td class="num">$ {{ t.monto|ars }}</td>
         <td>
           {% if t.estado == 'facturada' %}
-            <span class="pill facturada">✓ Facturada</span>
+            <span class="pill facturada">✓ {{ 'Facturada' if t.factura_id else 'Marcada' }}</span>
           {% else %}
             <span class="pill pendiente">Pendiente</span>
           {% endif %}
         </td>
-        <td>
+        <td style="white-space:nowrap">
           {% if t.estado == 'facturada' %}
-            {% if t.factura_id %}<a class="btn btn-ghost btn-sm" href="{{ url_for('factura_pdf_route', fid=t.factura_id) }}" target="_blank">ver PDF</a>{% endif %}
+            {% if t.factura_id %}
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('factura_pdf_route', fid=t.factura_id) }}" target="_blank">ver PDF</a>
+            {% else %}
+              <form method="post" style="display:inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" name="despendiente" value="{{ t.mp_payment_id }}" class="btn-ghost btn-sm">volver a pendiente</button>
+              </form>
+            {% endif %}
           {% else %}
             <a class="btn btn-sm" href="{{ url_for('facturar', mp_id=t.mp_payment_id) }}">Facturar</a>
+            <form method="post" style="display:inline" title="Para transferencias ya facturadas por otro medio antes de usar esta pestaña">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" name="marcar" value="{{ t.mp_payment_id }}" class="btn-ghost btn-sm">marcar como facturada</button>
+            </form>
           {% endif %}
         </td>
       </tr>

@@ -289,6 +289,13 @@ def facturar():
             importe = str(total)
 
             fecha = request.form.get("fecha", "").strip() or None
+            fecha_cmp = (fecha or datetime.now(afip.AR_TZ).strftime("%Y-%m-%d")).replace("-", "")
+            ultima_fc = db.ultima_fecha_factura(g.user["id"], cfg["entorno"])
+            if ultima_fc and fecha_cmp < ultima_fc:
+                raise ValueError(
+                    "No podés facturar con una fecha anterior a tu última factura "
+                    f"({ultima_fc[6:8]}/{ultima_fc[4:6]}/{ultima_fc[0:4]}). Elegí esa fecha o una posterior."
+                )
             doc_tipo = request.form.get("doc_tipo", "99").strip() or "99"
             doc_nro = request.form.get("doc_nro", "").strip()
             cond_iva = request.form.get("cond_iva", "").strip() or None
@@ -344,20 +351,47 @@ def facturar():
             except Exception:  # noqa: BLE001
                 pass
 
+    hoy_date = datetime.now(afip.AR_TZ).date()
+    hoy = hoy_date.strftime("%Y-%m-%d")
+    fecha_min_afip = hoy_date - timedelta(days=10)
+
+    ultima_fc = db.ultima_fecha_factura(g.user["id"], cfg["entorno"])
+    ultima_fc_iso = f"{ultima_fc[0:4]}-{ultima_fc[4:6]}-{ultima_fc[6:8]}" if ultima_fc else None
+    ultima_fc_date = datetime.strptime(ultima_fc, "%Y%m%d").date() if ultima_fc else None
+    fecha_min = max(fecha_min_afip, ultima_fc_date) if ultima_fc_date else fecha_min_afip
+
     mp_prefill = None
     mp_id = request.args.get("mp_id", "").strip()
     if request.method == "GET" and mp_id:
         t = db.obtener_transferencia_mp(g.user["id"], mp_id)
         if t and t["estado"] == "pendiente":
+            fecha_prefill = hoy_date
+            nota_fecha = None
+            try:
+                d = datetime.strptime((t["fecha"] or "")[:10], "%Y-%m-%d").date()
+                if d > hoy_date:
+                    d = hoy_date
+                elif d < fecha_min:
+                    motivo = ("ya facturaste algo más reciente" if fecha_min == ultima_fc_date
+                               else "ARCA solo permite facturar hasta 10 días atrás")
+                    nota_fecha = (
+                        f"Esta transferencia es del {d.strftime('%d/%m/%Y')}, pero {motivo} "
+                        "— ajustamos la fecha, revisala."
+                    )
+                    d = fecha_min
+                fecha_prefill = d
+            except ValueError:
+                pass
             mp_prefill = {
                 "mp_id": t["mp_payment_id"],
                 "monto": t["monto"],
                 "nombre": t["payer_nombre"] or "",
                 "doc_tipo": t["payer_doc_tipo"] or "",
                 "doc_nro": t["payer_doc_nro"] or "",
+                "fecha": fecha_prefill.strftime("%Y-%m-%d"),
+                "nota_fecha": nota_fecha,
             }
 
-    hoy = datetime.now(afip.AR_TZ).strftime("%Y-%m-%d")
     return render_template(
         "facturar.html",
         resultado=resultado, error=error,
@@ -369,6 +403,7 @@ def facturar():
         items=db.listar_items(g.user["id"]),
         item_default=cfg.get("item_descripcion") or "",
         mp_prefill=mp_prefill,
+        ultima_fecha_factura=ultima_fc_iso,
     )
 
 
@@ -720,6 +755,12 @@ def mercadopago_view():
                        else "No hay transferencias nuevas en los últimos 60 días.")
             except mercadopago.MPError as e:
                 error = str(e)
+    elif request.method == "POST" and "marcar" in request.form:
+        db.marcar_transferencia_mp_facturada(uid, request.form["marcar"], None)
+        msg = "Marcada como facturada."
+    elif request.method == "POST" and "despendiente" in request.form:
+        db.marcar_transferencia_mp_pendiente(uid, request.form["despendiente"])
+        msg = "Vuelta a pendiente."
     elif request.method == "GET" and token:
         last = cfg.get("mp_last_sync")
         try:

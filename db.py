@@ -1197,3 +1197,27 @@ def marcar_transferencia_mp_facturada(user_id, mp_payment_id, factura_id):
             "WHERE user_id=? AND mp_payment_id=?",
             (factura_id, user_id, mp_payment_id),
         )
+
+
+def marcar_transferencia_mp_pendiente(user_id, mp_payment_id):
+    """Vuelve una transferencia a 'pendiente' (solo tiene sentido si no tiene
+    factura real vinculada — ver `factura_id IS NULL` en la UI)."""
+    init_db()
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE mp_transferencias SET estado='pendiente', factura_id=NULL "
+            "WHERE user_id=? AND mp_payment_id=?",
+            (user_id, mp_payment_id),
+        )
+
+
+def ultima_fecha_factura(user_id, entorno, tipo="Factura C"):
+    """Fecha (yyyymmdd) de la última factura emitida de ese tipo, o None."""
+    init_db()
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(fecha) f FROM facturas WHERE user_id=? AND entorno=? "
+            "AND tipo=? AND estado='emitida'",
+            (user_id, entorno, tipo),
+        ).fetchone()
+        return row["f"] if row else None

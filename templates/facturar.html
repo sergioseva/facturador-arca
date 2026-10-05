@@ -106,6 +106,7 @@
   {% if mp_prefill %}
   <div class="ok card" style="margin-bottom:1.2rem">
     💸 Facturando una transferencia de Mercado Pago de <b>$ {{ mp_prefill.monto|ars }}</b>{% if mp_prefill.nombre %} recibida de <b>{{ mp_prefill.nombre }}</b>{% endif %}. Revisá los datos antes de confirmar.
+    {% if mp_prefill.nota_fecha %}<br><small>⚠️ {{ mp_prefill.nota_fecha }}</small>{% endif %}
   </div>
   {% endif %}
 
@@ -119,8 +120,8 @@
       <div class="campos2">
         <div class="campo">
           <label for="fecha">Fecha</label>
-          <input type="date" id="fecha" name="fecha" value="{{ hoy }}" max="{{ hoy }}">
-          <small class="muted" style="display:block;margin-top:.35rem">Hoy, o hasta 10 días atrás.</small>
+          <input type="date" id="fecha" name="fecha" value="{{ mp_prefill.fecha if mp_prefill else hoy }}" max="{{ hoy }}">
+          <small class="muted" style="display:block;margin-top:.35rem" id="fecha-hint">Hoy, o hasta 10 días atrás.</small>
         </div>
         <div class="campo">
           <label for="condicion_venta">Condición de venta</label>
@@ -245,8 +246,24 @@
   <script>
     const ITEM_DEFAULT = {{ item_default|tojson }};
     const MP_PREFILL = {{ mp_prefill|tojson }};
+    const ULTIMA_FECHA_FACTURA = {{ ultima_fecha_factura|tojson }};
     const form = document.getElementById('form-factura');
     const modal = document.getElementById('confirm-modal');
+    const fechaInput = document.getElementById('fecha');
+    const fechaHint = document.getElementById('fecha-hint');
+    if(ULTIMA_FECHA_FACTURA){
+      fechaInput.min = ULTIMA_FECHA_FACTURA;
+      const fechaAR = ULTIMA_FECHA_FACTURA.split('-').reverse().join('/');
+      fechaHint.textContent = 'No puede ser anterior a tu última factura (' + fechaAR + ').';
+    }
+    function validarFecha(){
+      if(ULTIMA_FECHA_FACTURA && fechaInput.value && fechaInput.value < ULTIMA_FECHA_FACTURA){
+        const fechaAR = ULTIMA_FECHA_FACTURA.split('-').reverse().join('/');
+        alert('No podés facturar con una fecha anterior a tu última factura (' + fechaAR + '). Elegí esa fecha o una posterior.');
+        return false;
+      }
+      return true;
+    }
     const itemsBody = document.getElementById('items-body');
 
     function parseAR(s){ s=(s||'').replace(/\./g,'').replace(',','.'); const n=parseFloat(s); return isNaN(n)?0:n; }
@@ -324,6 +341,7 @@
       e.preventDefault();
       const total=recompute();
       if(!(total>0)){ alert('Agregá al menos un ítem con importe mayor a 0.'); return; }
+      if(!validarFecha()) return;
       const filas=itemsBody.querySelectorAll('tr').length;
       document.getElementById('cf-importe').textContent='$ '+fmtMoney(total);
       document.getElementById('cf-items').textContent=filas+(filas===1?' ítem':' ítems');
