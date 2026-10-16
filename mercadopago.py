@@ -53,12 +53,14 @@ def _get(path, access_token, params=None):
 _OPERATION_TYPES = ("money_transfer", "account_fund")
 
 
-def _es_transferencia(pago):
+def _es_transferencia(pago, mi_id):
     if pago.get("status") != "approved":
         return False
     op = pago.get("operation_type")
     if op == "money_transfer":
-        return True
+        # money_transfer incluye tanto lo que te mandan como lo que vos mandás;
+        # solo vale si quedaste como collector (quien recibe), no como pagador.
+        return pago.get("collector_id") == mi_id
     if op == "account_fund":
         return pago.get("payment_type_id") == "bank_transfer"
     return False
@@ -106,6 +108,8 @@ def buscar_transferencias(access_token, dias=60):
     desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%S.000-00:00")
     hasta = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000-00:00")
 
+    mi_id = _get("/users/me", access_token).get("id")
+
     resultados = []
     for operation_type in _OPERATION_TYPES:
         offset, limite = 0, 100
@@ -125,7 +129,7 @@ def buscar_transferencias(access_token, dias=60):
                 },
             )
             pagos = data.get("results", [])
-            resultados.extend(_normalizar(p) for p in pagos if _es_transferencia(p))
+            resultados.extend(_normalizar(p) for p in pagos if _es_transferencia(p, mi_id))
             total = (data.get("paging") or {}).get("total", 0)
             offset += limite
             if offset >= total or not pagos:
