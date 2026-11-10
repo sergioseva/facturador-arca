@@ -32,6 +32,10 @@
   .ok ul { margin: .3rem 0 0; padding-left: 1.2rem; }
   .error { margin-top: 1.5rem; }
   .error ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+
+  .overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55); align-items: center; justify-content: center; z-index: 10; }
+  .overlay .box { background: #1f2937; color: #e5e7eb; padding: 1.5rem 2rem; border-radius: 14px; text-align: center; }
+  .overlay .spinner { width: 2.2em; height: 2.2em; border-width: 4px; margin: 0 0 .8rem; border-color: rgba(255,255,255,.25); border-top-color: #22c55e; }
 {% endblock %}
 {% block content %}
   <h1>🧾 Facturar lote</h1>
@@ -188,6 +192,20 @@
     </section>
   </form>
 
+  <div class="overlay" id="overlay">
+    <div class="box">
+      <div class="spinner"></div>
+      <div>Generando factura{{ 's' if cantidad != 1 else '' }}…</div>
+      <div style="font-size:.85rem;color:#9ca3af;margin-top:.4rem">
+        {% if modo == 'individual' and cantidad > 1 %}
+        Son {{ cantidad }} facturas, cada una contra ARCA — puede tardar un rato, no cierres esta pestaña.
+        {% else %}
+        Esto puede tardar unos segundos.
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
   <script>
     const form = document.getElementById('form-lote');
     const docTipo = document.getElementById('doc_tipo');
@@ -207,11 +225,26 @@
       });
     }
     if (form) form.addEventListener('submit', (e) => {
+      e.preventDefault();
       const entorno = form.dataset.entorno;
       const aviso = entorno === 'produccion'
         ? 'Vas a generar comprobantes REALES y válidos fiscalmente. ¿Confirmás?'
         : 'Vas a generar comprobantes de prueba (homologación). ¿Confirmás?';
-      if (!window.confirm(aviso)) e.preventDefault();
+      if (!window.confirm(aviso)) return;
+      const btn = document.getElementById('btn-confirmar');
+      btn.dataset.textoOriginal = btn.textContent;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>Generando…';
+      document.getElementById('overlay').style.display = 'flex';
+      form.submit();
+    });
+    window.addEventListener('pageshow', () => {
+      document.getElementById('overlay').style.display = 'none';
+      const btn = document.getElementById('btn-confirmar');
+      if (btn && btn.dataset.textoOriginal) {
+        btn.disabled = false;
+        btn.textContent = btn.dataset.textoOriginal;
+      }
     });
   </script>
   {% elif not procesado %}
