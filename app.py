@@ -783,6 +783,189 @@ def mercadopago_view():
     )
 
 
+@app.route("/facturar-lote", methods=["GET", "POST"])
+@auth.login_required
+def facturar_lote():
+    """Factura en lote transferencias de Mercado Pago pendientes, elegidas desde
+    /mercadopago. Dos modos: 'junto' (una sola factura por la suma de todas) o
+    'individual' (una factura por cada transferencia)."""
+    cfg = db.get_tenant_config(g.user["id"])
+    if not cfg or not cfg.get("delegacion_ok") or not cfg.get("cuit"):
+        return redirect(url_for("onboarding"))
+    uid = g.user["id"]
+
+    modo = request.values.get("modo", "").strip()
+    if modo not in ("junto", "individual"):
+        return redirect(url_for("mercadopago_view"))
+
+    hoy_date = datetime.now(afip.AR_TZ).date()
+    hoy = hoy_date.strftime("%Y-%m-%d")
+    fecha_min_afip = hoy_date - timedelta(days=10)
+    ultima_fc = db.ultima_fecha_factura(uid, cfg["entorno"])
+    ultima_fc_date = datetime.strptime(ultima_fc, "%Y%m%d").date() if ultima_fc else None
+    fecha_min = max(fecha_min_afip, ultima_fc_date) if ultima_fc_date else fecha_min_afip
+
+    def fecha_ajustada(fecha_str):
+        try:
+            d = datetime.strptime((fecha_str or "")[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return hoy_date, None
+        if d > hoy_date:
+            return hoy_date, None
+        if d < fecha_min:
+            return fecha_min, f"se ajustó desde el {d.strftime('%d/%m/%Y')}"
+        return d, None
+
+    mp_ids = request.values.getlist("mp_id")
+    transfers = []
+    for mid in mp_ids:
+        t = db.obtener_transferencia_mp(uid, mid)
+        if t and t["estado"] == "pendiente":
+            transfers.append(t)
+    transfers.sort(key=lambda t: t["fecha"])
+
+    resultados = []
+    errores = []
+    procesado = False
+
+    if request.method == "POST":
+        procesado = True
+        if not transfers:
+            errores.append("Esas transferencias ya no están pendientes (puede que ya las hayas facturado).")
+        else:
+            cert, key = _cert_key(cfg["entorno"])
+            cond_venta = request.form.get("condicion_venta", "").strip() or cfg.get("condicion_venta") or "Contado"
+
+            if modo == "junto":
+                try:
+                    fecha = request.form.get("fecha", "").strip() or hoy
+                    fecha_cmp = fecha.replace("-", "")
+                    if ultima_fc and fecha_cmp < ultima_fc:
+                        raise ValueError(
+                            "No podés facturar con una fecha anterior a tu última factura "
+                            f"({ultima_fc[6:8]}/{ultima_fc[4:6]}/{ultima_fc[0:4]}). Elegí esa fecha o una posterior."
+                        )
+                    doc_tipo = request.form.get("doc_tipo", "99").strip() or "99"
+                    doc_nro = request.form.get("doc_nro", "").strip()
+                    cond_iva = request.form.get("cond_iva", "").strip() or None
+                    nombre = request.form.get("receptor_nombre", "").strip()
+
+                    items, total = [], 0.0
+                    for t in transfers:
+                        sub = round(float(t["monto"]), 2)
+                        quien = t["payer_nombre"] or t["payer_email"] or "Transferencia"
+                        items.append({
+                            "desc": f"{t['descripcion'] or 'Transferencia MP'} — {t['fecha'][:10]} — {quien}",
+                            "cant": 1, "precio": sub, "subtotal": sub,
+                        })
+                        total += sub
+                    total = round(total, 2)
+
+                    resultado = afip.emitir_factura_c(
+                        cuit=cfg["cuit"], entorno=cfg["entorno"], cert_path=cert, key_path=key,
+                        punto_venta=cfg["punto_venta"], importe=str(total), concepto=cfg["concepto"],
+                        fecha=fecha,
+                        actividad=(cfg.get("actividad") or None) if cfg["entorno"] == "produccion" else None,
+                        doc_tipo=doc_tipo, doc_nro=doc_nro, cond_iva_receptor=cond_iva,
+                    )
+                    resultado["condicion_venta"] = cond_venta
+                    resultado["items_json"] = json.dumps(items, ensure_ascii=False)
+                    resultado["item_descripcion"] = items[0]["desc"]
+                    resultado["id"] = db.guardar(uid, resultado)
+                    for t in transfers:
+                        db.marcar_transferencia_mp_facturada(uid, t["mp_payment_id"], resultado["id"])
+                    if resultado.get("doc_tipo") and int(resultado["doc_tipo"]) != 99:
+                        db.guardar_receptor(
+                            uid, resultado["doc_tipo"], resultado["doc_nro"], nombre,
+                            int(cond_iva) if cond_iva else None,
+                        )
+                    resultado["cantidad"] = len(transfers)
+                    resultados.append(resultado)
+                except (afip.AfipError, ValueError) as e:
+                    errores.append(str(e))
+                except Exception as e:  # noqa: BLE001
+                    errores.append(f"Error inesperado: {e}")
+
+            else:  # individual: una factura por transferencia, Consumidor Final salvo que se pida lo contrario
+                ids = request.form.getlist("mp_id")
+                fechas = request.form.getlist("fecha_item")
+                usar_pagador = set(request.form.getlist("usar_pagador"))
+                fecha_de = dict(zip(ids, fechas))
+                ultima = ultima_fc
+                for t in transfers:
+                    fecha_i = (fecha_de.get(t["mp_payment_id"]) or hoy).strip()
+                    fecha_cmp = fecha_i.replace("-", "")
+                    if ultima and fecha_cmp < ultima:
+                        fecha_i = f"{ultima[0:4]}-{ultima[4:6]}-{ultima[6:8]}"
+                        fecha_cmp = ultima
+                    identificar = t["mp_payment_id"] in usar_pagador and t["payer_doc_tipo"]
+                    doc_tipo = t["payer_doc_tipo"] if identificar else 99
+                    doc_nro = t["payer_doc_nro"] if identificar else None
+                    try:
+                        resultado = afip.emitir_factura_c(
+                            cuit=cfg["cuit"], entorno=cfg["entorno"], cert_path=cert, key_path=key,
+                            punto_venta=cfg["punto_venta"], importe=str(round(float(t["monto"]), 2)),
+                            concepto=cfg["concepto"], fecha=fecha_i,
+                            actividad=(cfg.get("actividad") or None) if cfg["entorno"] == "produccion" else None,
+                            doc_tipo=doc_tipo, doc_nro=doc_nro,
+                        )
+                        desc = t["descripcion"] or "Transferencia MP"
+                        resultado["condicion_venta"] = cond_venta
+                        resultado["item_descripcion"] = desc
+                        resultado["items_json"] = json.dumps(
+                            [{"desc": desc, "cant": 1, "precio": resultado["importe"],
+                              "subtotal": resultado["importe"]}],
+                            ensure_ascii=False,
+                        )
+                        resultado["id"] = db.guardar(uid, resultado)
+                        db.marcar_transferencia_mp_facturada(uid, t["mp_payment_id"], resultado["id"])
+                        if resultado.get("doc_tipo") and int(resultado["doc_tipo"]) != 99:
+                            db.guardar_receptor(
+                                uid, resultado["doc_tipo"], resultado["doc_nro"], t["payer_nombre"], None,
+                            )
+                        ultima = max(ultima or "", fecha_cmp)
+                        resultado["_mp_id"] = t["mp_payment_id"]
+                        resultados.append(resultado)
+                    except (afip.AfipError, ValueError) as e:
+                        errores.append(f"Transferencia del {t['fecha'][:10]} (${formato_ars(t['monto'])}): {e}")
+                    except Exception as e:  # noqa: BLE001
+                        errores.append(f"Transferencia del {t['fecha'][:10]}: error inesperado: {e}")
+
+            if errores:
+                try:
+                    db.registrar_error(
+                        uid, datetime.now(afip.AR_TZ).isoformat(), cfg["entorno"], None,
+                        f"Facturar lote ({modo}): " + "; ".join(errores),
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            # Las que quedaron facturadas en este request salen de la lista pendiente
+            # (relevante en modo individual con éxito parcial).
+            facturadas_ahora = (
+                {r["_mp_id"] for r in resultados} if modo == "individual"
+                else {t["mp_payment_id"] for t in transfers} if resultados else set()
+            )
+            transfers = [t for t in transfers if t["mp_payment_id"] not in facturadas_ahora]
+
+    filas = []
+    for t in transfers:
+        d, nota = fecha_ajustada(t["fecha"])
+        filas.append({**t, "fecha_prefill": d.strftime("%Y-%m-%d"), "nota_fecha": nota})
+    total = round(sum(float(t["monto"]) for t in transfers), 2)
+
+    return render_template(
+        "facturar_lote.html",
+        modo=modo, filas=filas, total=total, cantidad=len(filas),
+        resultados=resultados, errores=errores, procesado=procesado,
+        hoy=hoy, fecha_min=fecha_min.strftime("%Y-%m-%d"),
+        entorno=cfg["entorno"], punto_venta=cfg["punto_venta"], cuit=cfg["cuit"],
+        receptores=db.listar_receptores(uid),
+        condiciones=CONDICIONES_VENTA,
+        cond_venta_default=cfg.get("condicion_venta") or "Contado",
+        ultima_fecha_factura=(f"{ultima_fc[0:4]}-{ultima_fc[4:6]}-{ultima_fc[6:8]}" if ultima_fc else None),
+    )
+
+
 # --- onboarding -------------------------------------------------------------
 
 

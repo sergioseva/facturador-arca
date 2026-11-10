@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}Facturar lote — Factuya{% endblock %}
+{% block style %}
+  .meta { color: var(--muted); font-size: .9rem; margin-bottom: 1.4rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  .bloque { margin-bottom: 1.1rem; }
+  .bloque-tit { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; margin: 0 0 1rem; padding-bottom: .65rem; border-bottom: 1px solid var(--border); }
+  .campos2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 560px) { .campos2 { grid-template-columns: 1fr; } }
+  .bloque label { margin-top: 0; }
+  .bloque .campo + .campo, .bloque .campo { margin-top: 0; }
+
+  details.receptor { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .2rem .9rem; background: var(--surface-2); }
+  details.receptor > summary { cursor: pointer; padding: .65rem 0; font-size: .92rem; list-style: none; }
+  details.receptor > summary::-webkit-details-marker { display: none; }
+  details.receptor > summary::before { content: "▸ "; color: var(--muted); }
+  details.receptor[open] > summary::before { content: "▾ "; }
+  details.receptor[open] { padding-bottom: 1rem; }
+
+  table.lista { width: 100%; border-collapse: collapse; margin-top: .2rem; }
+  table.lista th { font-size: .68rem; text-transform: uppercase; color: var(--muted); text-align: left; padding: .35rem .3rem; font-weight: 700; }
+  table.lista td { padding: .45rem .3rem; border-top: 1px solid var(--border); vertical-align: top; }
+  table.lista th.num, table.lista td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.lista small.warn { color: var(--warn-fg); display: block; margin-top: .15rem; }
+  .chk-receptor { display: flex; align-items: center; gap: .4rem; font-size: .88rem; font-weight: 400; cursor: pointer; }
+
+  .total-row { display: flex; justify-content: space-between; align-items: baseline; margin-top: 1rem; padding-top: .9rem; border-top: 1px solid var(--border); font-size: 1.05rem; color: var(--muted); }
+  .total-row b { font-size: 1.6rem; color: var(--text); font-variant-numeric: tabular-nums; }
+  #btn-confirmar { width: 100%; margin-top: .4rem; padding: .95rem; font-size: 1.05rem; }
+
+  .ok { margin-top: 1.5rem; }
+  .ok h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
+  .ok ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+  .error { margin-top: 1.5rem; }
+  .error ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+{% endblock %}
+{% block content %}
+  <h1>🧾 Facturar lote</h1>
+  <p class="meta">
+    CUIT {{ cuit }} · Pto. venta {{ punto_venta }} ·
+    {% if entorno == 'produccion' %}<span class="badge prod">PRODUCCIÓN</span>
+    {% else %}<span class="badge homo">HOMOLOGACIÓN (pruebas)</span>{% endif %}
+  </p>
+
+  {% if resultados %}
+  <div class="ok card">
+    <h2>✅ {{ resultados|length }} factura{{ 's' if resultados|length != 1 else '' }} generada{{ 's' if resultados|length != 1 else '' }}</h2>
+    <ul>
+      {% for r in resultados %}
+      <li>
+        {{ r.tipo }} {{ '%04d'|format(r.punto_venta) }}-{{ '%08d'|format(r.numero) }} —
+        $ {{ r.importe|ars }}{% if r.cantidad %} (suma de {{ r.cantidad }} transferencias){% endif %} — {{ r.receptor }}
+        {% if r.id %}<a class="btn btn-ghost btn-sm" href="{{ url_for('factura_pdf_route', fid=r.id) }}" target="_blank" style="margin-left:.5rem">ver PDF</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if errores %}
+  <div class="error card">
+    ❌ {{ 'No se pudo facturar:' if errores|length == 1 else 'Algunas no se pudieron facturar:' }}
+    <ul>{% for e in errores %}<li>{{ e }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if filas %}
+  <form method="post" id="form-lote" data-entorno="{{ entorno }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="modo" value="{{ modo }}">
+    {% for f in filas %}
+    <input type="hidden" name="mp_id" value="{{ f.mp_payment_id }}">
+    {% if modo == 'individual' %}<input type="hidden" name="fecha_item" value="{{ f.fecha_prefill }}">{% endif %}
+    {% endfor %}
+
+    <section class="card bloque">
+      <div class="bloque-tit">Transferencias incluidas ({{ cantidad }})</div>
+      <table class="lista">
+        <thead><tr>
+          <th>Fecha</th><th>Pagador</th><th class="num">Monto</th>
+          {% if modo == 'individual' %}<th>Receptor de la factura</th>{% endif %}
+        </tr></thead>
+        <tbody>
+          {% for f in filas %}
+          <tr>
+            <td>
+              {{ f.fecha_prefill.split('-')|reverse|join('/') }}
+              {% if f.nota_fecha %}<small class="warn">⚠️ {{ f.nota_fecha }}</small>{% endif %}
+            </td>
+            <td>{{ f.payer_nombre or f.payer_email or '—' }}</td>
+            <td class="num">$ {{ f.monto|ars }}</td>
+            {% if modo == 'individual' %}
+            <td>
+              {% if f.payer_doc_tipo %}
+              <label class="chk-receptor">
+                <input type="checkbox" name="usar_pagador" value="{{ f.mp_payment_id }}">
+                Facturarle a {{ f.payer_nombre or f.payer_doc_nro }}
+              </label>
+              {% else %}
+              <span class="muted">Consumidor Final</span>
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="total-row"><span>Total</span> <b>$ {{ total|ars }}</b></div>
+    </section>
+
+    <section class="card bloque">
+      <div class="bloque-tit">Datos de la factura</div>
+
+      {% if modo == 'junto' %}
+      <p class="muted" style="margin-top:0">
+        Se va a generar <b>una sola Factura C</b> por el total de las {{ cantidad }} transferencias seleccionadas.
+      </p>
+      <div class="campos2">
+        <div class="campo">
+          <label for="fecha">Fecha</label>
+          <input type="date" id="fecha" name="fecha" value="{{ hoy }}" min="{{ fecha_min }}" max="{{ hoy }}">
+        </div>
+        <div class="campo">
+          <label for="condicion_venta">Condición de venta</label>
+          <select id="condicion_venta" name="condicion_venta">
+            {% for cv in condiciones %}
+            <option value="{{ cv }}" {{ 'selected' if cv == cond_venta_default }}>{{ cv }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <label style="margin-top:1.1rem">Destinatario</label>
+      <details class="receptor">
+        <summary>Consumidor Final <span class="muted">· tocá para identificar al receptor</span></summary>
+        {% if receptores %}
+        <label for="reciente">Receptores recientes</label>
+        <select id="reciente">
+          <option value="">— nuevo / Consumidor Final —</option>
+          {% for r in receptores %}
+          <option value="{{ r.doc_tipo }}|{{ r.doc_nro }}|{{ r.cond_iva or '' }}|{{ r.nombre or '' }}">
+            {{ r.doc_tipo }} {{ r.doc_nro }}{% if r.nombre %} — {{ r.nombre }}{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+        {% endif %}
+        <label for="doc_tipo">Tipo de documento</label>
+        <select name="doc_tipo" id="doc_tipo">
+          <option value="99">Consumidor Final (sin identificar)</option>
+          <option value="80">CUIT</option>
+          <option value="86">CUIL</option>
+          <option value="96">DNI</option>
+        </select>
+        <div id="doc-extra" style="display:none">
+          <label for="doc_nro">Número (sin guiones)</label>
+          <input type="text" id="doc_nro" name="doc_nro" inputmode="numeric" autocomplete="off">
+          <label for="receptor_nombre">Nombre <span class="muted">(opcional, para tu lista)</span></label>
+          <input type="text" id="receptor_nombre" name="receptor_nombre" autocomplete="off">
+          <label for="cond_iva">Condición frente al IVA</label>
+          <select name="cond_iva" id="cond_iva">
+            <option value="5">Consumidor Final</option>
+            <option value="1">IVA Responsable Inscripto</option>
+            <option value="6">Responsable Monotributo</option>
+            <option value="4">IVA Sujeto Exento</option>
+            <option value="13">Monotributista Social</option>
+            <option value="16">Monotributo Trab. Indep. Promovido</option>
+            <option value="7">Sujeto No Categorizado</option>
+            <option value="15">IVA No Alcanzado</option>
+          </select>
+        </div>
+      </details>
+      <button type="submit" id="btn-confirmar">Confirmar y generar 1 factura por $ {{ total|ars }}</button>
+
+      {% else %}
+      <p class="muted" style="margin-top:0">
+        Se va a generar <b>una Factura C por cada transferencia</b> ({{ cantidad }} en total), por defecto a
+        <b>Consumidor Final</b>. Si querés identificar al receptor en alguna, tildá "Facturarle a..." en esa fila.
+      </p>
+      <div class="campo">
+        <label for="condicion_venta">Condición de venta (para todas)</label>
+        <select id="condicion_venta" name="condicion_venta">
+          {% for cv in condiciones %}
+          <option value="{{ cv }}" {{ 'selected' if cv == cond_venta_default }}>{{ cv }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" id="btn-confirmar">Confirmar y generar {{ cantidad }} factura{{ 's' if cantidad != 1 else '' }}</button>
+      {% endif %}
+    </section>
+  </form>
+
+  <script>
+    const form = document.getElementById('form-lote');
+    const docTipo = document.getElementById('doc_tipo');
+    const docExtra = document.getElementById('doc-extra');
+    if (docTipo) {
+      function syncDoc(){ docExtra.style.display = docTipo.value === '99' ? 'none' : 'block'; }
+      docTipo.addEventListener('change', syncDoc);
+      syncDoc();
+      const reciente = document.getElementById('reciente');
+      if (reciente) reciente.addEventListener('change', () => {
+        if (!reciente.value) { docTipo.value = '99'; syncDoc(); return; }
+        const [dt, nro, civa, nom] = reciente.value.split('|');
+        docTipo.value = dt; syncDoc();
+        document.getElementById('doc_nro').value = nro || '';
+        document.getElementById('receptor_nombre').value = nom || '';
+        if (civa) document.getElementById('cond_iva').value = civa;
+      });
+    }
+    if (form) form.addEventListener('submit', (e) => {
+      const entorno = form.dataset.entorno;
+      const aviso = entorno === 'produccion'
+        ? 'Vas a generar comprobantes REALES y válidos fiscalmente. ¿Confirmás?'
+        : 'Vas a generar comprobantes de prueba (homologación). ¿Confirmás?';
+      if (!window.confirm(aviso)) e.preventDefault();
+    });
+  </script>
+  {% elif not procesado %}
+  <p class="muted">No hay transferencias pendientes seleccionadas.</p>
+  {% endif %}
+
+  <p style="margin-top:1.5rem"><a class="btn btn-ghost btn-sm" href="{{ url_for('mercadopago_view') }}">← Volver a Mercado Pago</a></p>
+{% endblock %}

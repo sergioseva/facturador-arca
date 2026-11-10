@@ -12,6 +12,13 @@
   .pill { display: inline-block; padding: .2rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
   .pill.pendiente { background: #4a3a0a; color: #facc15; }
   .pill.facturada { background: #0d3a23; color: #4ade80; }
+
+  .lote-bar { position: sticky; bottom: 0; display: none; align-items: center; gap: .7rem; flex-wrap: wrap;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: .8rem 1rem; margin-top: 1rem; }
+  .lote-bar.show { display: flex; }
+  .lote-bar .cant { font-weight: 700; }
+  .lote-bar .spacer { flex: 1; }
 {% endblock %}
 {% block content %}
   <h1>💸 Mercado Pago</h1>
@@ -40,11 +47,16 @@
   {% if transferencias %}
   <table class="mp">
     <thead><tr>
-      <th>Fecha</th><th>Pagador</th><th class="num">Monto</th><th>Estado</th><th></th>
+      <th></th><th>Fecha</th><th>Pagador</th><th class="num">Monto</th><th>Estado</th><th></th>
     </tr></thead>
     <tbody>
       {% for t in transferencias %}
       <tr>
+        <td>
+          {% if t.estado != 'facturada' %}
+          <input type="checkbox" name="mp_id" value="{{ t.mp_payment_id }}" class="chk-lote" data-monto="{{ t.monto }}">
+          {% endif %}
+        </td>
         <td>{{ t.fecha[:10] }}</td>
         <td>{{ t.payer_nombre or t.payer_email or '—' }}</td>
         <td class="num">$ {{ t.monto|ars }}</td>
@@ -77,6 +89,13 @@
       {% endfor %}
     </tbody>
   </table>
+
+  <div class="lote-bar" id="lote-bar">
+    <span><span class="cant" id="lote-cant">0</span> seleccionada(s) · $ <span id="lote-total">0,00</span></span>
+    <span class="spacer"></span>
+    <button type="button" id="btn-lote-junto" class="btn-sm">🧾 Una sola factura (total)</button>
+    <button type="button" id="btn-lote-individual" class="btn-sm btn-ghost">🧾 Una factura por transferencia</button>
+  </div>
   {% elif token_configurado %}
   <p class="muted" style="margin-top:1.5rem">No encontré transferencias en los últimos 60 días.</p>
   {% endif %}
@@ -86,5 +105,30 @@
     if (btnSync) btnSync.closest('form').addEventListener('submit', () => {
       btnSync.disabled = true; btnSync.innerHTML = '<span class="spinner"></span>Buscando…';
     });
+
+    const loteBar = document.getElementById('lote-bar');
+    const chks = document.querySelectorAll('.chk-lote');
+    if (loteBar && chks.length) {
+      const cantEl = document.getElementById('lote-cant');
+      const totalEl = document.getElementById('lote-total');
+      function marcados() { return Array.from(chks).filter(c => c.checked); }
+      function actualizarLote() {
+        const sel = marcados();
+        loteBar.classList.toggle('show', sel.length > 0);
+        cantEl.textContent = sel.length;
+        const total = sel.reduce((s, c) => s + parseFloat(c.dataset.monto || '0'), 0);
+        totalEl.textContent = total.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      chks.forEach(c => c.addEventListener('change', actualizarLote));
+
+      function irAFacturarLote(modo) {
+        const params = new URLSearchParams();
+        params.set('modo', modo);
+        marcados().forEach(c => params.append('mp_id', c.value));
+        window.location.href = '{{ url_for("facturar_lote") }}?' + params.toString();
+      }
+      document.getElementById('btn-lote-junto').addEventListener('click', () => irAFacturarLote('junto'));
+      document.getElementById('btn-lote-individual').addEventListener('click', () => irAFacturarLote('individual'));
+    }
   </script>
 {% endblock %}
