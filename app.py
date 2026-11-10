@@ -794,7 +794,14 @@ def facturar_lote():
         return redirect(url_for("onboarding"))
     uid = g.user["id"]
 
-    modo = request.values.get("modo", "").strip()
+    # OJO: usar request.values (args + form combinados) acá duplicaba cada mp_id
+    # cuando el formulario de confirmación hacía POST sin "action" propio: el
+    # navegador reenvía el POST a la URL actual, que todavía lleva en la query
+    # string el ?modo=...&mp_id=... de la carga por GET, y eso se sumaba a los
+    # mismos valores que ya venían en los campos ocultos del POST — cada
+    # transferencia terminaba facturada dos veces. Por eso una fuente por método.
+    origen = request.form if request.method == "POST" else request.args
+    modo = origen.get("modo", "").strip()
     if modo not in ("junto", "individual"):
         return redirect(url_for("mercadopago_view"))
 
@@ -816,7 +823,7 @@ def facturar_lote():
             return fecha_min, f"se ajustó desde el {d.strftime('%d/%m/%Y')}"
         return d, None
 
-    mp_ids = request.values.getlist("mp_id")
+    mp_ids = origen.getlist("mp_id")
     transfers = []
     for mid in mp_ids:
         t = db.obtener_transferencia_mp(uid, mid)
@@ -887,10 +894,9 @@ def facturar_lote():
                     errores.append(f"Error inesperado: {e}")
 
             else:  # individual: una factura por transferencia, Consumidor Final salvo que se pida lo contrario
-                ids = request.form.getlist("mp_id")
                 fechas = request.form.getlist("fecha_item")
                 usar_pagador = set(request.form.getlist("usar_pagador"))
-                fecha_de = dict(zip(ids, fechas))
+                fecha_de = dict(zip(mp_ids, fechas))
                 ultima = ultima_fc
                 for t in transfers:
                     fecha_i = (fecha_de.get(t["mp_payment_id"]) or hoy).strip()

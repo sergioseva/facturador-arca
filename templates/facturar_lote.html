@@ -68,7 +68,7 @@
   {% endif %}
 
   {% if filas %}
-  <form method="post" id="form-lote" data-entorno="{{ entorno }}">
+  <form method="post" action="{{ url_for('facturar_lote') }}" id="form-lote" data-entorno="{{ entorno }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="modo" value="{{ modo }}">
     {% for f in filas %}
