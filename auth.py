@@ -2,7 +2,9 @@
 
 from functools import wraps
 
-from flask import abort, g, redirect, session, url_for
+from urllib.parse import urlsplit
+
+from flask import abort, g, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
@@ -37,13 +39,27 @@ def logout_user():
     session.clear()
 
 
+def safe_next(url):
+    """Devuelve path+query de `url` si es del propio sitio (evita open redirect)."""
+    if not url:
+        return None
+    parts = urlsplit(url)
+    if parts.netloc and parts.netloc != request.host:
+        return None
+    path = parts.path or ""
+    if not path.startswith("/") or path.startswith("//") or path.startswith("/login"):
+        return None
+    return path + ("?" + parts.query if parts.query else "")
+
+
 def login_required(f):
     @wraps(f)
     def wrapper(*args, **kwargs):
         user = load_user()
         if not user:
             session.clear()
-            return redirect(url_for("login"))
+            nxt = safe_next(request.full_path) if request.method == "GET" else None
+            return redirect(url_for("login", next=nxt))
         # defensa: nunca operar sin un user_id válido
         assert user.get("id"), "usuario sin id en sesión"
         return f(*args, **kwargs)

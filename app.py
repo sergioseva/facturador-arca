@@ -28,6 +28,7 @@ from flask import (
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_wtf import CSRFProtect
+from flask_wtf.csrf import CSRFError
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import afip
@@ -49,6 +50,9 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "1") == "1",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    # El token CSRF vive lo mismo que la sesión (por defecto vencía a la hora,
+    # aunque la sesión siguiera activa).
+    WTF_CSRF_TIME_LIMIT=None,
 )
 
 csrf = CSRFProtect(app)
@@ -103,6 +107,20 @@ def _slot_file(key):
 
 def _guia_imgs():
     return {s["key"]: bool(_slot_file(s["key"])) for s in GUIA_SLOTS}
+
+
+@app.errorhandler(CSRFError)
+def _csrf_vencido(e):
+    """Token CSRF vencido/ausente (típico: pestaña abierta de un día para otro).
+    En vez de la pantalla blanca de "Bad Request", mandamos al login (o de vuelta
+    a la página si la sesión sigue viva)."""
+    if request.path.startswith("/api/"):
+        return {"error": "Tu sesión expiró. Recargá la página e ingresá de nuevo."}, 400
+    volver = auth.safe_next(request.referrer) or auth.safe_next(request.full_path)
+    if not auth.load_user():
+        auth.logout_user()
+        return redirect(url_for("login", expirada=1, next=volver))
+    return redirect(volver or url_for("facturar"))
 
 
 @app.before_request
@@ -243,8 +261,10 @@ def login():
         user = db.get_user_by_email(email)
         if user and user["activo"] and auth.verify_password(user["password_hash"], password):
             auth.login_user(user)
-            return redirect(url_for("facturar"))
+            return redirect(auth.safe_next(request.args.get("next")) or url_for("facturar"))
         error = "Email o clave incorrectos."
+    elif request.args.get("expirada"):
+        error = "Tu sesión expiró. Ingresá de nuevo para continuar."
     return render_template("login.html", error=error)
 
 
